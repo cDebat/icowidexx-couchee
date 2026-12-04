@@ -351,6 +351,7 @@ function canonical(k){
 function values(){
   const v={}; for(const p of PARAMS){const c=canonical(p.k); if(c!=null) v[p.k]=c;}
   if(v.TP!=null&&v.ALB!=null){v.GLB=v.TP-v.ALB; if(v.GLB>0) v.AGR=v.ALB/v.GLB;}
+  if(v.Ca!=null&&v.IP!=null&&v.IP>0) v.CAP=v.Ca/v.IP; // rapport Ca/P (les deux en mmol/L)
   return v;
 }
 function level(k,x,v){
@@ -367,6 +368,7 @@ function level(k,x,v){
     case 'ALB': return x<30?bd('BASSE'):x>43?wr('Élevée'):x<32?ok('Normale (bas de fourchette)'):ok();
     case 'GLB': return x>47?bd('ÉLEVÉES'):x<31?wr('Basses'):ok();
     case 'AGR': return x<0.7?bd('BAS : inflammation'):x<0.84?wr('Limite basse'):x>1.2?wr('Élevé'):ok();
+    case 'CAP': return x>2.5?bd('ÉLEVÉ : P relativement bas'):x>2.0?wr('Limite haute'):x<0.9?wr('Bas'):ok();
     case 'GLU': return x<3.1?wr('Bas'):x>4.1?wr('Élevé'):ok();
     case 'CREA': return x>150?bd('ÉLEVÉE'):ok();
     case 'CHOL': return x<2.86?wr('Bas'):ok();
@@ -404,7 +406,12 @@ function syncParams(){
     const L=level(k,x,v); lv.innerHTML=`<span class="chip ${L.l}">${esc(L.t)}</span>`;
   });
   const d=$('#derived');
-  d.innerHTML=v.AGR!=null?`Globulines (PT − ALB) : <b>${fmt(v.GLB,0)} g/L</b> &nbsp;·&nbsp; Rapport A/G : <b>${fmt(v.AGR,2)}</b> <span class="chip ${level('AGR',v.AGR).l}">${esc(level('AGR',v.AGR).t)}</span>`:'Rapport A/G : disponible dès que les protéines totales et l\'albumine sont renseignées.';
+  const dp=[];
+  if(v.AGR!=null) dp.push(`Globulines (PT − ALB) : <b>${fmt(v.GLB,0)} g/L</b> &nbsp;·&nbsp; Rapport A/G : <b>${fmt(v.AGR,2)}</b> <span class="chip ${level('AGR',v.AGR).l}">${esc(level('AGR',v.AGR).t)}</span>`);
+  else dp.push('Rapport A/G : disponible dès que les protéines totales et l\'albumine sont renseignées.');
+  if(v.CAP!=null) dp.push(`Rapport Ca/P : <b>${fmt(v.CAP,2)}</b> <span class="chip ${level('CAP',v.CAP).l}">${esc(level('CAP',v.CAP).t)}</span>`);
+  else dp.push('Rapport Ca/P : disponible dès que le calcium et le phosphore sont renseignés.');
+  d.innerHTML=dp.join('<br>');
   if(PARAMS.some(p=>!p.core&&v[p.k]!=null)) $('#extras').open=true;
 }
 function onParamEdit(e){ if(e.target.matches('input')) e.target.classList.remove('lu'); syncParams(); regenTexts(false); }
@@ -471,6 +478,11 @@ function gen(){
   }
   if(has('IP')&&ipLow) b.push(`**Phosphore (${fx('IP')}) : insuffisant** (seuil 1,3 mmol/L). Un manque de phosphore fragilise le muscle et favorise le décubitus. À compléter.`);
   if(has('IP')&&v.IP>2.4) b.push(`**Phosphore (${fx('IP')}) : élevé** ; à interpréter avec la fonction rénale.`);
+  if(has('CAP')){
+    if(v.CAP>2.5) b.push(`**Rapport Ca/P (${fmt(v.CAP,2)}) : élevé** (> 2,5) : le phosphore est bas par rapport au calcium. Chez les vaches vêlées, ce rapport est plus élevé chez les vaches couchées que chez les vaches debout (environ 1,6 chez les vaches sans signe clinique) ; un phosphore insuffisant est associé à un décubitus plus long. À corriger en même temps que le calcium.`);
+    else if(v.CAP>2.0) b.push(`**Rapport Ca/P (${fmt(v.CAP,2)}) : limite haute** (2,0 – 2,5) : le phosphore est plutôt bas par rapport au calcium ; à surveiller au recontrôle.`);
+    else if(v.CAP<0.9) b.push(`**Rapport Ca/P (${fmt(v.CAP,2)}) : bas** (< 0,9) : calcium bas par rapport au phosphore (phosphore élevé ou calcium effondré) ; à lire avec la fonction rénale.`);
+  }
   if(has('Mg')&&v.Mg<0.65) b.push(`**Magnésium (${fx('Mg')}) : bas** (< 0,65 mmol/L) : il aggrave l'hypocalcémie et peut expliquer une correction incomplète du calcium. À apporter.`);
   else if(has('Mg')&&v.Mg<0.8) b.push(`**Magnésium (${fx('Mg')}) : limite** (0,65 – 0,8 mmol/L) : zone fragile qui fragilise la calcémie.`);
   if(ckHi) b.push(ckR>=10?`**CK (${fx('CK')}) : très élevée**, soit ${fmt(ckR,0)} fois la limite haute (180 U/L). Elle traduit un écrasement musculaire lié au décubitus. C'est le marqueur à suivre pour juger de l'évolution.`:ckR>=2?`**CK (${fx('CK')}) : élevée** (× ${fmt(ckR,1)}) : atteinte musculaire. À suivre.`:`**CK (${fx('CK')}) : modérément élevée** : atteinte musculaire possible (effort, décubitus).`);
@@ -491,6 +503,7 @@ function gen(){
   if(has('GLU')&&v.GLU<3.1) b.push(`**Glucose (${fx('GLU')}) : bas** : déficit énergétique possible.`);
   if(has('GLU')&&v.GLU>4.1) b.push(`**Glucose (${fx('GLU')}) : élevé** : stress${perf?' ou perfusion de glucose récente':''}, à interpréter avec prudence.`);
   const normals=PARAMS.filter(p=>has(p.k)&&level(p.k,v[p.k],v).l==='ok'&&!(p.k==='ALB'&&inflam)).map(p=>`${p.label.replace(/ \(.*/,'')} (${fmt(v[p.k],p.dec)} ${p.canon})`);
+  if(has('CAP')&&level('CAP',v.CAP,v).l==='ok') normals.push(`Rapport Ca/P (${fmt(v.CAP,2)})`);
   if(normals.length) b.push(`Dans les valeurs attendues : ${normals.join(', ')}.`);
   T.analysis=b.map(x=>'- '+x).join('\n');
 
@@ -736,6 +749,7 @@ function buildReport(){
     const x=v[p.k]; if(x==null) continue; const raw=state.params[p.k];
     const val=`${fmt(x,p.dec)} ${esc(p.canon)}${raw.unit!==p.canon?`<small>${esc(raw.raw)} ${esc(raw.unit)} (valeur lue)</small>`:''}`;
     add(p.k,p.label.replace(/ \(.*\)$/,''),val,p.ref+' '+p.canon,p.ref2,level(p.k,x,v));
+    if(p.k==='IP'&&v.CAP!=null){ const L=level('CAP',v.CAP,v); add('CAP','Rapport Ca/P',`<b>${fmt(v.CAP,2)}</b>`,'1,0 – 2,0 ; > 2,5 = P relativement bas','littérature : 1,6 ± 0,6 (vaches vêlées sans signe)',L); }
     if(p.k==='ALB'&&v.GLB!=null){ add('GLB','Globulines (PT − ALB)',`${fmt(v.GLB,0)} g/L`,'31 – 47 g/L','littérature : 30 – 35',level('GLB',v.GLB,v)); }
     if(p.k==='ALB'&&v.AGR!=null){ const L=level('AGR',v.AGR,v); add('AGR','Rapport A/G (AGR)',`<b style="font-size:11pt">${fmt(v.AGR,2)}</b>`,'0,84 – 0,94 (normal) ; < 0,7 = bas','',L,'agr '+L.l); }
   }
