@@ -65,6 +65,51 @@ def boucle_listing():
             print("Listing : échec de la synchro Dropbox :", e, flush=True)
         time.sleep(6 * 3600)
 
+RE_NUM = re.compile(r"\d{6,10}")
+RE_PDF = re.compile(r"[A-Za-z0-9_.-]+\.pdf")
+RE_BILAN = re.compile(r"Bilan_vache_(.+)_(\d{4}-\d{2}-\d{2})\.pdf")
+
+def num_cheptel(txt):
+    t = re.sub(r"\s+", "", str(txt or ""))
+    return t if RE_NUM.fullmatch(t) else None
+
+def lister_rapports(num):
+    """PDF de Output/<num>/ (Dropbox si actif, sinon disque local), du plus récent au plus ancien."""
+    items = []
+    if dbx_actif():
+        import dbx
+        try:
+            entrees = dbx.lister(f"Output/{num}")
+        except RuntimeError as e:
+            if "not_found" in str(e):
+                return None          # pas de dossier pour ce cheptel
+            raise
+        for e in entrees:
+            if e.get(".tag") == "file" and RE_PDF.fullmatch(e["name"]):
+                items.append({"nom": e["name"], "taille": e.get("size", 0), "modif": e.get("server_modified", "")})
+    else:
+        d = OUTPUT / num
+        if not d.is_dir():
+            return None
+        for f in d.glob("*.pdf"):
+            if RE_PDF.fullmatch(f.name):
+                st = f.stat()
+                items.append({"nom": f.name, "taille": st.st_size,
+                              "modif": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime))})
+    for it in items:
+        m = RE_BILAN.fullmatch(it["nom"])
+        it["animal"] = m.group(1).replace("_", " ") if m else ""
+        it["date"] = m.group(2) if m else ""
+    items.sort(key=lambda it: (it["date"], it["modif"]), reverse=True)
+    return items
+
+def lire_rapport(num, nom):
+    if dbx_actif():
+        import dbx
+        return dbx.telecharger(f"{dbx.base()}/Output/{num}/{nom}")
+    f = OUTPUT / num / nom
+    return f.read_bytes() if f.is_file() else None
+
 class H(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype):
         self.send_response(code); self.send_header("Content-Type", ctype)
@@ -81,6 +126,36 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 rep = {"ok": False, "error": str(e)}
             return self._send(200, json.dumps(rep, ensure_ascii=False).encode(), "application/json")
+        if chemin == "/api/rapports":   # rapports déjà enregistrés pour un n° de cheptel
+            from urllib.parse import parse_qs, urlparse
+            num = num_cheptel(parse_qs(urlparse(self.path).query).get("num", [""])[0])
+            if not num:
+                rep = {"ok": False, "error": "Numéro de cheptel invalide (6 à 10 chiffres)."}
+            else:
+                try:
+                    r = lister_rapports(num)
+                    rep = {"ok": True, "num": num, "dossier": r is not None, "rapports": r or []}
+                except Exception as e:  # noqa: BLE001
+                    rep = {"ok": False, "error": f"Lecture impossible : {e}"}
+            return self._send(200, json.dumps(rep, ensure_ascii=False).encode(), "application/json")
+        if chemin.startswith("/rapport/"):   # /rapport/<num>/<fichier.pdf>[?dl=1]
+            from urllib.parse import unquote
+            morceaux = unquote(chemin[len("/rapport/"):]).split("/")
+            if len(morceaux) != 2 or not num_cheptel(morceaux[0]) or not RE_PDF.fullmatch(morceaux[1]):
+                return self._send(404, b"", "text/plain")
+            num, nom = morceaux
+            try:
+                octets = lire_rapport(num, nom)
+            except Exception:  # noqa: BLE001
+                octets = None
+            if not octets:
+                return self._send(404, "Rapport introuvable.".encode(), "text/plain; charset=utf-8")
+            mode = "attachment" if "dl=1" in self.path.split("?", 1)[-1] else "inline"
+            self.send_response(200); self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Disposition", f'{mode}; filename="{nom}"')
+            self.send_header("Content-Length", str(len(octets))); self.send_header("Cache-Control", "no-store")
+            self.end_headers(); self.wfile.write(octets)
+            return
         if chemin.startswith("/pdf/"):
             from urllib.parse import unquote
             f = (OUTPUT / unquote(chemin[5:])).resolve()

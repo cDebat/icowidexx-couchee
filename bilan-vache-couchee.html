@@ -167,6 +167,26 @@ ul.rp-ul li{margin:0 0 1.5mm;break-inside:avoid}
   #reportView{display:block!important}
   #paper{box-shadow:none;margin:0;width:210mm}
 }
+/* ---------- rapports enregistrés ---------- */
+dialog#dlgRap{border:0;border-radius:14px;padding:0;width:min(620px,94vw);box-shadow:0 18px 50px rgba(15,30,50,.35)}
+dialog#dlgRap::backdrop{background:rgba(15,30,50,.45)}
+.dr-head{background:var(--navy);color:#fff;padding:14px 18px;display:flex;align-items:center;gap:10px}
+.dr-head h2{font-size:17px;font-weight:650;flex:1}
+.dr-head button{background:none;border:0;color:#fff;font-size:22px;line-height:1;opacity:.8}
+.dr-body{padding:16px 18px 18px}
+.dr-form{display:flex;gap:8px}
+.dr-form input{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font-size:16px;letter-spacing:.5px}
+.dr-farm{margin-top:10px;font-size:14px;color:var(--mute);min-height:20px}
+.dr-farm b{color:var(--ink)}
+.dr-list{margin-top:12px;display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto}
+.dr-item{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.dr-item .ic{flex:none;width:34px;height:40px;border-radius:5px;background:#fdecea;color:var(--red);display:grid;place-items:center;font-size:11px;font-weight:700}
+.dr-item .tx{flex:1;min-width:0}
+.dr-item .tx b{display:block}
+.dr-item .tx small{color:var(--mute);word-break:break-all}
+.dr-item a{text-decoration:none;white-space:nowrap}
+.dr-msg{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--soft);font-size:14px}
+.dr-msg.err{background:#fdecea;color:#8e1b1b}
 </style>
 </head>
 <body>
@@ -177,6 +197,7 @@ ul.rp-ul li{margin:0 0 1.5mm;break-inside:avoid}
     <span class="logos"><img id="lgR" alt=""><img id="lgF" alt="Fovéa Expert"></span>
     <h1>Bilan vache couchée</h1><span class="sub">compte rendu IDEXX &rarr; rapport éleveur</span>
     <span class="sp"></span>
+    <button class="btn ghost small" id="btnRapports" type="button" title="Retrouver les rapports déjà enregistrés dans Dropbox">Rapports enregistrés</button>
     <button class="btn ghost small" id="btnReset" type="button">Nouveau bilan</button>
     <button class="btn ghost small" id="btnSettings" type="button">Réglages cabinet</button>
   </div>
@@ -300,6 +321,18 @@ ul.rp-ul li{margin:0 0 1.5mm;break-inside:avoid}
   <div id="paper"></div>
 </div>
 
+
+<dialog id="dlgRap" aria-labelledby="drTitle">
+  <div class="dr-head"><h2 id="drTitle">Rapports enregistrés</h2><button type="button" id="drClose" aria-label="Fermer">&times;</button></div>
+  <div class="dr-body">
+    <form class="dr-form" id="drForm">
+      <input id="drNum" inputmode="numeric" autocomplete="off" placeholder="N° de cheptel (EDE), ex. 22014108" aria-label="Numéro de cheptel">
+      <button class="btn primary" type="submit">Rechercher</button>
+    </form>
+    <div class="dr-farm" id="drFarm"></div>
+    <div id="drOut"></div>
+  </div>
+</dialog>
 <script src="eleveurs.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -880,6 +913,49 @@ function init(){
   initServer();
 }
 document.addEventListener('DOMContentLoaded',init);
+
+/* ---------- rapports enregistrés (Dropbox : Output/<n° EDE>/) ---------- */
+(function(){
+  const dlg=$('#dlgRap'), inp=$('#drNum'), farmBox=$('#drFarm'), out=$('#drOut');
+  const clean=s=>String(s||'').replace(/\s+/g,'');
+  const frDate=d=>d?d.split('-').reverse().join('/'):'';
+  function showFarm(){
+    const n=clean(inp.value), f=n.length>=6?farmDb.find(x=>String(x.num)===n):null;
+    farmBox.innerHTML=f?`<b>${esc(f.nom)}</b>${f.commune?' · '+esc(f.commune):''}`:(n.length>=8?'Numéro absent du listing des éleveurs.':'');
+  }
+  function msg(t,err){ out.innerHTML=`<div class="dr-msg${err?' err':''}">${t}</div>`; }
+  async function search(){
+    const n=clean(inp.value);
+    if(!/^\d{6,10}$/.test(n)) return msg('Saisissez un numéro de cheptel (6 à 10 chiffres).',true);
+    msg('Recherche en cours…');
+    let r;
+    try{
+      const res=await fetch('/api/rapports?num='+encodeURIComponent(n),{cache:'no-store',credentials:'same-origin'});
+      r=await res.json();
+    }catch(e){ return msg('Session expirée ou serveur injoignable : rechargez la page puis réessayez.',true); }
+    if(!r.ok) return msg(esc(r.error||'Erreur inconnue.'),true);
+    if(!r.dossier) return msg(`Aucun rapport enregistré pour le cheptel <b>${esc(n)}</b>.`);
+    if(!r.rapports.length) return msg(`Le dossier du cheptel <b>${esc(n)}</b> ne contient aucun PDF.`);
+    const base='/rapport/'+encodeURIComponent(n)+'/';
+    out.innerHTML=`<div class="dr-list">${r.rapports.map(x=>{
+      const u=base+encodeURIComponent(x.nom);
+      const titre=x.animal?`Vache n° ${esc(x.animal)}`:esc(x.nom);
+      const sous=x.date?`Prélèvement du ${esc(frDate(x.date))}`:'';
+      return `<div class="dr-item"><div class="ic">PDF</div><div class="tx"><b>${titre}</b><small>${sous}${sous?' · ':''}${esc(x.nom)}</small></div>
+        <a class="btn small primary" href="${u}" target="_blank" rel="noopener">Ouvrir</a><a class="btn small" href="${u}?dl=1">Télécharger</a></div>`;
+    }).join('')}</div>`;
+  }
+  $('#btnRapports').onclick=()=>{
+    if(!inp.value) inp.value=clean($('#fNum')&&$('#fNum').value);
+    showFarm(); out.innerHTML='';
+    dlg.showModal(); inp.focus(); inp.select();
+    if(/^\d{6,10}$/.test(clean(inp.value))) search();
+  };
+  $('#drClose').onclick=()=>dlg.close();
+  dlg.addEventListener('click',e=>{ if(e.target===dlg) dlg.close(); });
+  inp.addEventListener('input',showFarm);
+  $('#drForm').addEventListener('submit',e=>{ e.preventDefault(); search(); });
+})();
 </script>
 </body>
 </html>
