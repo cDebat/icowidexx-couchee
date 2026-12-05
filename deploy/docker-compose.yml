@@ -1,10 +1,42 @@
 # Déploiement sur le VPS Hostinger, derrière le Traefik déjà en place (celui de n8n).
 # Préparer deploy/.env (jamais sur GitHub) avec :
 #   TRAEFIK_NETWORK=<réseau docker partagé avec Traefik>
-#   IDEXX_BASICAUTH='equipe:<hash htpasswd>'
-# Secrets Dropbox : /opt/apps/secrets/dropbox.env (réservé à root).
+# Secrets (réservés à root, jamais sur GitHub) :
+#   /opt/apps/secrets/dropbox.env   accès Dropbox
+#   /opt/apps/secrets/portail.env   mot de passe commun de l'équipe (créé par portail/portail_setup.py)
 # Lancer :  cd deploy && docker compose up -d --build
+#
+# Connexion unique : le portail (equipe.primholstein.eu) gère la page de connexion ; le middleware « sso »
+# demande à ce portail, avant chaque requête, si le visiteur est connecté (cookie valable sur *.primholstein.eu).
+# Pour protéger une nouvelle appli : ajouter le label  traefik.http.routers.<nom>.middlewares=sso
 services:
+  portail:
+    build:
+      context: ..
+      dockerfile: portail/Dockerfile
+    image: primholstein-portail:latest
+    container_name: primholstein-portail
+    restart: always
+    env_file:
+      - /opt/apps/secrets/dropbox.env
+      - /opt/apps/secrets/portail.env
+    environment:
+      - DROPBOX_BASE=/Rurale/Primholstein.eu
+      - COOKIE_DOMAIN=.primholstein.eu
+      - PUBLIC_HOST=equipe.primholstein.eu
+    networks:
+      - web
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK}
+      - traefik.http.services.portail.loadbalancer.server.port=8780
+      - traefik.http.routers.portail.rule=Host(`equipe.primholstein.eu`)
+      - traefik.http.routers.portail.entrypoints=websecure
+      - traefik.http.routers.portail.tls=true
+      - traefik.http.routers.portail.tls.certresolver=mytlschallenge
+      # contrôle de connexion partagé par toutes les applis
+      - traefik.http.middlewares.sso.forwardauth.address=http://primholstein-portail:8780/auth
+      - traefik.http.middlewares.sso.forwardauth.trustForwardHeader=true
   icowidexx:
     build: ..
     image: icowidexx:latest
@@ -13,6 +45,8 @@ services:
     env_file: /opt/apps/secrets/dropbox.env
     environment:
       - DROPBOX_BASE=/Rurale/Primholstein.eu/Idexx
+      # le listing des éleveurs est commun à toutes les applis : il est dans le dossier parent
+      - DROPBOX_LISTING_DIR=/Rurale/Primholstein.eu
     volumes:
       - icowidexx_data:/data
     networks:
@@ -21,13 +55,12 @@ services:
       - traefik.enable=true
       - traefik.docker.network=${TRAEFIK_NETWORK}
       - traefik.http.services.idexx.loadbalancer.server.port=8770
-      # HTTPS + mot de passe commun (authentification basique Traefik)
+      # HTTPS + connexion unique (middleware « sso » défini ci-dessus)
       - traefik.http.routers.idexx.rule=Host(`idexx.primholstein.eu`)
       - traefik.http.routers.idexx.entrypoints=websecure
       - traefik.http.routers.idexx.tls=true
       - traefik.http.routers.idexx.tls.certresolver=mytlschallenge
-      - traefik.http.routers.idexx.middlewares=idexx-auth
-      - traefik.http.middlewares.idexx-auth.basicauth.users=${IDEXX_BASICAUTH}
+      - traefik.http.routers.idexx.middlewares=sso
       # HTTP -> HTTPS
       - traefik.http.routers.idexx-http.rule=Host(`idexx.primholstein.eu`)
       - traefik.http.routers.idexx-http.entrypoints=web

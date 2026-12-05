@@ -3,6 +3,8 @@
 Configuration par variables d'environnement (jamais dans le code ni sur GitHub) :
   DROPBOX_APP_KEY, DROPBOX_APP_SECRET, DROPBOX_REFRESH_TOKEN  -> secrets (fichier réservé à root sur le serveur)
   DROPBOX_BASE  -> dossier Dropbox de l'appli, ex. /Rurale/Primholstein.eu/Idexx
+  DROPBOX_LISTING_DIR  -> (facultatif) dossier du « Listing complet*.xlsx », partagé entre les applis ;
+                          par défaut : DROPBOX_BASE
 """
 import json, os, time, urllib.error, urllib.parse, urllib.request
 
@@ -13,6 +15,9 @@ def actif():
 
 def base():
     return "/" + os.environ.get("DROPBOX_BASE", "").strip("/")
+
+def listing_dir():
+    return "/" + os.environ.get("DROPBOX_LISTING_DIR", os.environ.get("DROPBOX_BASE", "")).strip("/")
 
 def _jeton():
     if _tok["v"] and time.time() < _tok["exp"] - 60:
@@ -53,17 +58,24 @@ def televerser(chemin_relatif, octets):
          octets, header_arg=True)
     return chemin
 
-def lister(sous_dossier=""):
-    chemin = base() + ("/" + sous_dossier.strip("/") if sous_dossier else "")
+def _lister_chemin(chemin):
+    chemin = "" if chemin in ("", "/") else chemin
     r = json.loads(_api("https://api.dropboxapi.com/2/files/list_folder", {"path": chemin}))
-    return r.get("entries", [])
+    entrees = r.get("entries", [])
+    while r.get("has_more"):
+        r = json.loads(_api("https://api.dropboxapi.com/2/files/list_folder/continue", {"cursor": r["cursor"]}))
+        entrees += r.get("entries", [])
+    return entrees
+
+def lister(sous_dossier=""):
+    return _lister_chemin(base() + ("/" + sous_dossier.strip("/") if sous_dossier else ""))
 
 def telecharger(chemin):
     return _api("https://content.dropboxapi.com/2/files/download", {"path": chemin}, header_arg=True)
 
 def dernier_listing():
-    """Chemin Dropbox du listing éleveurs le plus récent (« Listing complet*.xlsx » dans DROPBOX_BASE)."""
-    c = [e for e in lister() if e.get(".tag") == "file" and e["name"].lower().startswith("listing complet")
+    """Chemin Dropbox du listing éleveurs le plus récent (« Listing complet*.xlsx » dans listing_dir())."""
+    c = [e for e in _lister_chemin(listing_dir()) if e.get(".tag") == "file" and e["name"].lower().startswith("listing complet")
          and e["name"].lower().endswith(".xlsx")]
     if not c:
         return None

@@ -1,0 +1,13 @@
+.git
+.venv
+__pycache__
+Output
+Archives
+*.xlsx
+eleveurs.js
+deploy
+*.command
+logos
+bilan-vache-couchee.html
+serveur.py
+Dockerfile

@@ -49,7 +49,7 @@ def synchro_listing():
     import dbx, maj_eleveurs
     chemin = dbx.dernier_listing()
     if not chemin:
-        return "Aucun fichier « Listing complet*.xlsx » trouvé dans " + dbx.base()
+        return "Aucun fichier « Listing complet*.xlsx » trouvé dans " + dbx.listing_dir()
     with tempfile.TemporaryDirectory() as t:
         xlsx = Path(t) / "listing.xlsx"
         xlsx.write_bytes(dbx.telecharger(chemin))

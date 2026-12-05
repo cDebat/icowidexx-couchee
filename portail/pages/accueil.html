@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Portail de l'équipe · Vétérinaires de l'Arguenon</title>
+<link rel="icon" href="/static/logo_clinique.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <img src="/static/logo_clinique.png" alt="">
+      <div><b>Vétérinaires de l'Arguenon</b><span>Portail de l'équipe</span></div>
+    </div>
+    <div class="top-right">
+      <img src="/static/logo_fexvet.png" alt="Fovéa Expert">
+      <a class="logout" href="/logout">Se déconnecter</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <h1>Services de l'équipe</h1>
+  <p class="lead">Choisissez un service.</p>
+
+  <div class="grid">
+    <button class="card fex" id="open-fexvet" type="button" aria-haspopup="dialog">
+      <span class="ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 17v-3M12 17v-6M15.5 17v-4"/></svg>
+      </span>
+      <h2>Rapport FExVet</h2>
+      <p>Rapport mensuel de santé mammaire d'un élevage : le PDF et la vue synoptique, à partir du numéro de cheptel.</p>
+      <span class="go">Ouvrir <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+    </button>
+
+    <a class="card idx" href="https://idexx.primholstein.eu/">
+      <span class="ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 6.2 6 10.5A6 6 0 0 1 6 13.5C6 9.2 12 3 12 3z"/><path d="M9.5 14a2.6 2.6 0 0 0 2.5 2.5"/></svg>
+      </span>
+      <h2>Rapport Idexx</h2>
+      <p>Bilan sanguin d'une vache couchée : lecture des résultats du Catalyst One, interprétation et rapport pour l'éleveur.</p>
+      <span class="go">Ouvrir <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></span>
+    </a>
+  </div>
+</main>
+
+<footer><div><span>SAS Vétérinaires de l'Arguenon · Impasse du Docteur de Calmette, 22130 Plancoët</span><span>Accès réservé à l'équipe</span></div></footer>
+
+<dialog id="dlg" aria-labelledby="dlg-t">
+  <div class="dh">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 17v-3M12 17v-6M15.5 17v-4"/></svg></span>
+    <h2 id="dlg-t">Rapport FExVet</h2>
+    <button class="x" id="dlg-x" type="button" aria-label="Fermer">&times;</button>
+  </div>
+  <div class="db">
+    <form class="search" id="frm" autocomplete="off" novalidate>
+      <label for="num">Numéro de cheptel (n° EDE)</label>
+      <input id="num" name="num" inputmode="numeric" placeholder="ex. 22014108" maxlength="14" required>
+      <button class="btn" id="go" type="submit">Rechercher</button>
+    </form>
+    <p class="hint">Le numéro est vérifié dans le listing des éleveurs, puis les derniers fichiers FExVet sont recherchés dans Dropbox.</p>
+    <div id="out" aria-live="polite"></div>
+  </div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

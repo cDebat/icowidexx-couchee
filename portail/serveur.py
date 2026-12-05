@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Portail privé de l'équipe — https://equipe.primholstein.eu
+
+- /login, /logout : connexion unique (mot de passe commun) ; le cookie de session est valable sur tous les
+  sous-domaines de primholstein.eu, donc une seule connexion donne accès au portail et à toutes les applis ;
+- /auth : point de contrôle appelé par Traefik (forwardAuth) devant chaque appli protégée ;
+- / : page d'accueil avec un bouton par service ;
+- /api/fexvet?num=<n° cheptel> : coordonnées de l'éleveur (listing Dropbox) + derniers fichiers FExVet ;
+- /fichier/<n° cheptel>/<pdf|synoptique> : ouvre ou télécharge ces fichiers (lus dans Dropbox).
+
+Configuration (variables d'environnement, jamais dans le code) :
+  PORTAIL_PASSWORD_HASH, PORTAIL_SECRET      secrets (créés par portail_setup.py)
+  DROPBOX_APP_KEY / _APP_SECRET / _REFRESH_TOKEN, DROPBOX_BASE (= /Rurale/Primholstein.eu)
+  COOKIE_DOMAIN (.primholstein.eu), PUBLIC_HOST (equipe.primholstein.eu), COOKIE_SECURE (1), SESSION_DAYS (14)
+"""
+import hashlib, hmac, json, os, re, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+
+ICI = Path(__file__).resolve().parent
+sys.path.insert(0, str(ICI.parent))
+import dbx, maj_eleveurs  # noqa: E402
+
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8780"))
+HASH = os.environ.get("PORTAIL_PASSWORD_HASH", "")
+SECRET = os.environ.get("PORTAIL_SECRET", "").encode()
+COOKIE = "pm_session"
+COOKIE_DOMAIN = os.environ.get("COOKIE_DOMAIN", "")
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+SESSION_JOURS = int(os.environ.get("SESSION_DAYS", "14"))
+PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")
+SITE_DOMAIN = COOKIE_DOMAIN.lstrip(".")
+
+STATIC = {"logo_clinique.png": "image/png", "logo_fexvet.png": "image/png",
+          "style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8"}
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+        "novembre", "décembre"]
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+       "frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+
+
+# ---------- mot de passe et session ----------
+def mdp_ok(mdp):
+    """HASH = scrypt:N:r:p:sel_hex:hash_hex (créé par portail_setup.py)."""
+    try:
+        _, n, r, p, sel, h = HASH.split(":")
+        attendu = bytes.fromhex(h)
+        calc = hashlib.scrypt(mdp.encode(), salt=bytes.fromhex(sel), n=int(n), r=int(r), p=int(p),
+                              maxmem=128 * 1024 * 1024, dklen=len(attendu))
+        return hmac.compare_digest(calc, attendu)
+    except Exception:  # noqa: BLE001
+        return False
+
+def _signer(exp):
+    return hmac.new(SECRET, f"v1.{exp}".encode(), hashlib.sha256).hexdigest()
+
+def nouveau_cookie():
+    exp = int(time.time() + SESSION_JOURS * 86400)
+    return f"v1.{exp}.{_signer(exp)}"
+
+def session_ok(entete_cookie):
+    if not SECRET:
+        return False
+    for morceau in (entete_cookie or "").split(";"):
+        k, _, v = morceau.strip().partition("=")
+        if k == COOKIE:
+            try:
+                ver, exp, sig = v.split(".")
+                return ver == "v1" and int(exp) > time.time() and hmac.compare_digest(sig, _signer(exp))
+            except Exception:  # noqa: BLE001
+                return False
+    return False
+
+def attributs_cookie(valeur, duree):
+    a = [f"{COOKIE}={valeur}", "Path=/", f"Max-Age={duree}", "HttpOnly", "SameSite=Lax"]
+    if COOKIE_SECURE:
+        a.append("Secure")
+    if COOKIE_DOMAIN:
+        a.append(f"Domain={COOKIE_DOMAIN}")
+    return "; ".join(a)
+
+def suivant_sur(nxt):
+    """Redirection après connexion : chemin local ou https vers un sous-domaine du site (jamais ailleurs)."""
+    if not nxt:
+        return "/"
+    if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
+        return nxt
+    u = urlsplit(nxt)
+    h = u.hostname or ""
+    if u.scheme == "https" and SITE_DOMAIN and (h == SITE_DOMAIN or h.endswith("." + SITE_DOMAIN)):
+        return nxt
+    return "/"
+
+_echecs = {}
+def bloque(ip):
+    now = time.time()
+    _echecs[ip] = [t for t in _echecs.get(ip, []) if now - t < 600]
+    return len(_echecs[ip]) >= 5
+
+def noter_echec(ip):
+    _echecs.setdefault(ip, []).append(time.time())
+
+
+# ---------- listing des éleveurs (Dropbox) ----------
+_liste = {"t": 0.0, "par_num": {}, "src": ""}
+_verrou = threading.Lock()
+
+def charger_listing(force=False):
+    with _verrou:
+        if not force and _liste["par_num"] and time.time() - _liste["t"] < 6 * 3600:
+            return
+        chemin = dbx.dernier_listing()
+        if not chemin:
+            raise RuntimeError("Listing des éleveurs introuvable dans Dropbox")
+        with tempfile.TemporaryDirectory() as t:
+            xlsx = Path(t) / "listing.xlsx"
+            xlsx.write_bytes(dbx.telecharger(chemin))
+            liste = maj_eleveurs.lire(xlsx)
+        _liste.update(t=time.time(), par_num={o["num"]: o for o in liste}, src=chemin)
+
+def eleveur(num):
+    charger_listing()
+    o = _liste["par_num"].get(num)
+    if not o and time.time() - _liste["t"] > 60:   # listing peut-être mis à jour depuis : une relecture
+        charger_listing(True)
+        o = _liste["par_num"].get(num)
+    return o
+
+def numero(txt):
+    n = re.sub(r"\D", "", str(txt or ""))
+    return n if 5 <= len(n) <= 12 else ""
+
+
+# ---------- fichiers FExVet (Dropbox/FExVet/<n° cheptel>/) ----------
+_cache_fichiers = {}
+
+def _date_fr(iso):
+    a, m, j = iso.split("-")
+    return f"{j}/{m}/{a}"
+
+def fichiers(num):
+    """Dernier PDF et dernière vue synoptique du dossier FExVet/<num> (sous-dossiers et copies en conflit ignorés).
+    Renvoie None si le dossier n'existe pas ; sinon {'pdf': {...}|None, 'img': {...}|None}."""
+    c = _cache_fichiers.get(num)
+    if c and time.time() - c[0] < 30:
+        return c[1]
+    try:
+        entrees = dbx.lister(f"FExVet/{num}")
+    except RuntimeError as e:
+        if "not_found" in str(e):
+            _cache_fichiers[num] = (time.time(), None)
+            return None
+        raise
+    rx_pdf = re.compile(rf"^(?:FExVet|UBROSCAN)_{num}_DU_(\d{{2}})-(\d{{4}})_(\d{{12}})\.pdf$", re.I)
+    rx_img = re.compile(rf"^Vue_Synoptique_{num}_(\d{{4}}-\d{{2}}-\d{{2}})\.png$", re.I)
+    pdfs, imgs = [], []
+    for e in entrees:
+        if e.get(".tag") != "file":
+            continue
+        m = rx_pdf.match(e["name"])
+        if m:
+            pdfs.append(((m.group(2) + m.group(1), m.group(3), e.get("server_modified", "")), m, e))
+            continue
+        m = rx_img.match(e["name"])
+        if m:
+            imgs.append(((m.group(1), e.get("server_modified", "")), m, e))
+    res = {"pdf": None, "img": None}
+    if pdfs:
+        _, m, e = max(pdfs, key=lambda x: x[0])
+        ts = m.group(3)   # aammjjhhmmss
+        res["pdf"] = {"nom": e["name"], "chemin": e["path_display"],
+                      "periode": f"{MOIS[int(m.group(1)) - 1]} {m.group(2)}",
+                      "edite": f"{ts[4:6]}/{ts[2:4]}/20{ts[0:2]} à {ts[6:8]}h{ts[8:10]}"}
+    if imgs:
+        _, m, e = max(imgs, key=lambda x: x[0])
+        res["img"] = {"nom": e["name"], "chemin": e["path_display"], "date": _date_fr(m.group(1))}
+    _cache_fichiers[num] = (time.time(), res)
+    return res
+
+
+# ---------- serveur HTTP ----------
+PAGES = {}
+def page(nom):
+    if nom not in PAGES:
+        PAGES[nom] = (ICI / "pages" / nom).read_text(encoding="utf-8")
+    return PAGES[nom]
+
+class H(BaseHTTPRequestHandler):
+    server_version = "Portail"
+    sys_version = ""
+
+    # -- réponses
+    def _envoyer(self, code, corps=b"", ctype="text/plain; charset=utf-8", extra=None, cache="no-store"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(corps)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(corps)
+
+    def _json(self, code, obj):
+        self._envoyer(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _rediriger(self, url, extra=None):
+        h = {"Location": url}
+        h.update(extra or {})
+        self._envoyer(303 if self.command == "POST" else 302, b"", extra=h)
+
+    def _ip(self):
+        return (self.headers.get("X-Forwarded-For", "") or self.client_address[0]).split(",")[0].strip()
+
+    def _connecte(self):
+        return session_ok(self.headers.get("Cookie"))
+
+    def _page_login(self, nxt, erreur="", code=200):
+        h = (page("login.html").replace("__NEXT__", _attr(nxt)).replace("__ERREUR__", _txt(erreur)))
+        self._envoyer(code, h.encode(), "text/html; charset=utf-8")
+
+    # -- GET / HEAD
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        chemin, q = u.path, parse_qs(u.query)
+        if chemin == "/ping":
+            return self._envoyer(200, b"portail-ok")
+        if chemin.startswith("/static/"):
+            nom = chemin[8:]
+            if nom not in STATIC:
+                return self._envoyer(404)
+            return self._envoyer(200, (ICI / "static" / nom).read_bytes(), STATIC[nom], cache="public, max-age=300")
+        if chemin == "/auth":
+            return self._auth()
+        if chemin == "/login":
+            if self._connecte():
+                return self._rediriger(suivant_sur((q.get("next") or [""])[0]))
+            return self._page_login(suivant_sur((q.get("next") or [""])[0]))
+        if chemin == "/logout":
+            return self._rediriger("/login", {"Set-Cookie": attributs_cookie("", 0)})
+        # --- tout le reste exige une session
+        if not self._connecte():
+            if chemin.startswith(("/api/", "/fichier/")):
+                return self._json(401, {"ok": False, "login": "/login", "error": "Session expirée : reconnectez-vous."})
+            return self._rediriger("/login?next=" + quote(self.path, safe=""))
+        if chemin == "/":
+            return self._envoyer(200, page("accueil.html").encode(), "text/html; charset=utf-8")
+        if chemin == "/api/fexvet":
+            return self._api_fexvet((q.get("num") or [""])[0])
+        m = re.match(r"^/fichier/(\d+)/(pdf|synoptique)$", chemin)
+        if m:
+            return self._fichier(m.group(1), m.group(2), (q.get("dl") or [""])[0] == "1")
+        self._envoyer(404, "Page introuvable.".encode())
+
+    def _auth(self):
+        """Appelé par Traefik avant chaque requête vers une appli protégée."""
+        if self._connecte():
+            return self._envoyer(200, b"ok", extra={"X-Auth-User": "equipe"})
+        if self.headers.get("X-Forwarded-Method", "GET") not in ("GET", "HEAD"):
+            return self._json(401, {"ok": False, "error": "Session expirée : rechargez la page et reconnectez-vous."})
+        hote, uri = self.headers.get("X-Forwarded-Host"), self.headers.get("X-Forwarded-Uri", "/")
+        nxt = f"{self.headers.get('X-Forwarded-Proto', 'https')}://{hote}{uri}" if hote else "/"
+        base = f"https://{PUBLIC_HOST}" if PUBLIC_HOST else ""
+        self._envoyer(302, b"", extra={"Location": f"{base}/login?next={quote(nxt, safe='')}"})
+
+    def _api_fexvet(self, brut):
+        num = numero(brut)
+        if not num:
+            return self._json(400, {"ok": False, "error": "Saisissez un numéro de cheptel (chiffres uniquement)."})
+        try:
+            o = eleveur(num)
+            if not o:
+                return self._json(404, {"ok": False, "code": "inconnu",
+                                        "error": f"Le numéro {num} ne figure pas dans le listing des éleveurs."})
+            f = fichiers(num)
+        except Exception as e:  # noqa: BLE001
+            print("Dropbox :", e, flush=True)
+            return self._json(502, {"ok": False, "error": "Dropbox est momentanément inaccessible : réessayez dans un instant."})
+        sortie = {"ok": True, "eleveur": {k: o.get(k, "") for k in ("num", "nom", "adresse", "commune", "tel", "mail")},
+                  "dossier": f is not None, "pdf": None, "img": None}
+        if f and f["pdf"]:
+            sortie["pdf"] = {"periode": f["pdf"]["periode"], "edite": f["pdf"]["edite"], "url": f"/fichier/{num}/pdf"}
+        if f and f["img"]:
+            sortie["img"] = {"date": f["img"]["date"], "url": f"/fichier/{num}/synoptique"}
+        self._json(200, sortie)
+
+    def _fichier(self, num, genre, telecharger):
+        try:
+            if not eleveur(num):
+                return self._envoyer(404, "Cheptel inconnu.".encode())
+            f = fichiers(num)
+            info = f and f["pdf" if genre == "pdf" else "img"]
+            if not info:
+                return self._envoyer(404, "Fichier introuvable.".encode())
+            octets = dbx.telecharger(info["chemin"])
+        except Exception as e:  # noqa: BLE001
+            print("Dropbox :", e, flush=True)
+            return self._envoyer(502, "Dropbox est momentanément inaccessible.".encode())
+        ctype = "application/pdf" if genre == "pdf" else "image/png"
+        mode = "attachment" if telecharger else "inline"
+        self._envoyer(200, octets, ctype, extra={"Content-Disposition": f'{mode}; filename="{info["nom"]}"'},
+                      cache="private, max-age=60")
+
+    # -- POST
+    def do_POST(self):
+        u = urlsplit(self.path)
+        if u.path == "/auth":
+            return self._auth()
+        if u.path != "/login":
+            return self._envoyer(404)
+        ip = self._ip()
+        brut = self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 4096)).decode("utf-8", "replace")
+        f = parse_qs(brut)
+        nxt = suivant_sur((f.get("next") or [""])[0])
+        if bloque(ip):
+            return self._page_login(nxt, "Trop de tentatives : patientez 10 minutes avant de réessayer.", 429)
+        if mdp_ok((f.get("password") or [""])[0]):
+            _echecs.pop(ip, None)
+            return self._rediriger(nxt, {"Set-Cookie": attributs_cookie(nouveau_cookie(), SESSION_JOURS * 86400)})
+        noter_echec(ip)
+        print(f"Connexion refusée depuis {ip}", flush=True)
+        time.sleep(0.6)
+        self._page_login(nxt, "Mot de passe incorrect.", 401)
+
+    def log_message(self, *a):
+        pass
+
+
+def _txt(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def _attr(s):
+    return _txt(s).replace('"', "&quot;")
+
+
+def main():
+    if not (HASH and SECRET):
+        sys.exit("PORTAIL_PASSWORD_HASH / PORTAIL_SECRET manquants : lancer portail_setup.py")
+    srv = ThreadingHTTPServer((HOST, PORT), H)
+    print(f"Portail : http://{HOST}:{PORT}/", flush=True)
+    if dbx.actif():   # préchauffe le listing sans bloquer le démarrage
+        threading.Thread(target=lambda: _essai(charger_listing), daemon=True).start()
+    srv.serve_forever()
+
+def _essai(f):
+    try:
+        f()
+    except Exception as e:  # noqa: BLE001
+        print("Préchargement du listing impossible :", e, flush=True)
+
+
+if __name__ == "__main__":
+    main()

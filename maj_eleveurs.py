@@ -43,8 +43,8 @@ def _colonnes(entetes):
     c["tel2"] = tels[1] if len(tels) > 1 else None
     return c
 
-def convertir(src, dest):
-    """Lit le listing Excel `src` et écrit `dest` (eleveurs.js). Renvoie (nb élevages, nb avec tél., nb avec mail)."""
+def lire(src):
+    """Lit le listing Excel `src` et renvoie la liste des élevages (un dict par n° EDE, triée par nom)."""
     ws = openpyxl.load_workbook(src, data_only=True).active
     lignes = list(ws.iter_rows(values_only=True))
     c = _colonnes(lignes[0]) if lignes else {}
@@ -68,7 +68,11 @@ def convertir(src, dest):
                 e["tel"] = o["tel"]
             e["mail"] = e["mail"] or o["mail"]
             e["adresse"] = e["adresse"] or o["adresse"]
-    liste = sorted(par_ede.values(), key=lambda o: o["nom"].upper())
+    return sorted(par_ede.values(), key=lambda o: o["nom"].upper())
+
+def convertir(src, dest):
+    """Lit le listing Excel `src` et écrit `dest` (eleveurs.js). Renvoie (nb élevages, nb avec tél., nb avec mail)."""
+    liste = lire(src)
     Path(dest).write_text("window.ELEVEURS=" + json.dumps(liste, ensure_ascii=False) + ";\n", encoding="utf-8")
     return len(liste), sum(1 for o in liste if o["tel"]), sum(1 for o in liste if o["mail"])
 
