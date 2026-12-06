@@ -1,6 +1,6 @@
 :root{
   --navy:#1f3a5f; --navy-2:#2c5282; --ink:#16263a; --muted:#5c6b7a; --line:#d8e0ea; --bg:#f3f6fa; --card:#ffffff;
-  --salmon:#c9694f; --salmon-bg:#fbeee9; --teal:#0e8f80; --teal-bg:#e4f6f3; --ok:#2e7d32; --bad:#b3261e; --bad-bg:#fdecea;
+  --salmon:#c9694f; --salmon-bg:#fbeee9; --teal:#0e8f80; --teal-bg:#e4f6f3; --blue:#2c5282; --blue-bg:#e8eff8; --ok:#2e7d32; --bad:#b3261e; --bad-bg:#fdecea;
   --radius:16px; --shadow:0 1px 2px rgba(22,38,58,.06),0 8px 24px rgba(22,38,58,.06);
 }
 *{box-sizing:border-box}
@@ -41,6 +41,7 @@ h1{margin:0 0 6px;font-size:30px;line-height:1.2;color:var(--navy);letter-spacin
 .card:hover .go svg{transform:translateX(3px)}
 .fex{--accent:var(--salmon);--accent-bg:var(--salmon-bg)}
 .idx{--accent:var(--teal);--accent-bg:var(--teal-bg)}
+.vac{--accent:var(--blue);--accent-bg:var(--blue-bg)}
 .note{margin-top:28px;color:var(--muted);font-size:14.5px}
 
 footer{border-top:1px solid var(--line);background:var(--card);color:var(--muted);font-size:13.5px}
