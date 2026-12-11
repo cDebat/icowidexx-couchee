@@ -6,7 +6,8 @@
 - /auth : point de contrôle appelé par Traefik (forwardAuth) devant chaque appli protégée ;
 - / : page d'accueil avec un bouton par service ;
 - /api/fexvet?num=<n° cheptel> : coordonnées de l'éleveur (listing Dropbox) + derniers fichiers FExVet ;
-- /fichier/<n° cheptel>/<pdf|synoptique> : ouvre ou télécharge ces fichiers (lus dans Dropbox).
+- /fichier/<n° cheptel>/<pdf|synoptique>[/<source>] : ouvre ou télécharge ces fichiers (lus dans Dropbox) ;
+  <source> (Lely, iCownect, Innoval, EDEL) pour un élevage dont chaque source a son rapport.
 
 Configuration (variables d'environnement, jamais dans le code) :
   PORTAIL_PASSWORD_HASH, PORTAIL_SECRET      secrets (créés par portail_setup.py)
@@ -141,8 +142,11 @@ def _date_fr(iso):
     return f"{j}/{m}/{a}"
 
 def fichiers(num):
-    """Dernier PDF et dernière vue synoptique du dossier FExVet/<num> (sous-dossiers et copies en conflit ignorés).
-    Renvoie None si le dossier n'existe pas ; sinon {'pdf': {...}|None, 'img': {...}|None}."""
+    """Dernier PDF et dernière vue synoptique du dossier FExVet/<num> (sous-dossiers et copies en conflit ignorés),
+    pour chaque source : FExVet_<num>_<Source>_DU_… / Vue_Synoptique_<num>_<Source>_<date>.png quand l'élevage a
+    un rapport par source (Lely, iCownect…), source « » pour les noms sans source.
+    Renvoie None si le dossier n'existe pas ; sinon {source: {'pdf': {...}|None, 'img': {...}|None}},
+    sources du rapport le plus récent au plus ancien."""
     c = _cache_fichiers.get(num)
     if c and time.time() - c[0] < 30:
         return c[1]
@@ -153,29 +157,38 @@ def fichiers(num):
             _cache_fichiers[num] = (time.time(), None)
             return None
         raise
-    rx_pdf = re.compile(rf"^(?:FExVet|UBROSCAN)_{num}_DU_(\d{{2}})-(\d{{4}})_(\d{{12}})\.pdf$", re.I)
-    rx_img = re.compile(rf"^Vue_Synoptique_{num}_(\d{{4}}-\d{{2}}-\d{{2}})\.png$", re.I)
-    pdfs, imgs = [], []
+    rx_pdf = re.compile(rf"^(?:FExVet|UBROSCAN)_{num}(?:_(?!DU_)([A-Za-z]+))?_DU_(\d{{2}})-(\d{{4}})_(\d{{12}})\.pdf$", re.I)
+    rx_img = re.compile(rf"^Vue_Synoptique_{num}(?:_([A-Za-z]+))?_(\d{{4}}-\d{{2}}-\d{{2}})\.png$", re.I)
+    pdfs, imgs = {}, {}
     for e in entrees:
         if e.get(".tag") != "file":
             continue
         m = rx_pdf.match(e["name"])
         if m:
-            pdfs.append(((m.group(2) + m.group(1), m.group(3), e.get("server_modified", "")), m, e))
+            pdfs.setdefault(m.group(1) or "", []).append(
+                ((m.group(3) + m.group(2), m.group(4), e.get("server_modified", "")), m, e))
             continue
         m = rx_img.match(e["name"])
         if m:
-            imgs.append(((m.group(1), e.get("server_modified", "")), m, e))
-    res = {"pdf": None, "img": None}
-    if pdfs:
-        _, m, e = max(pdfs, key=lambda x: x[0])
-        ts = m.group(3)   # aammjjhhmmss
-        res["pdf"] = {"nom": e["name"], "chemin": e["path_display"],
-                      "periode": f"{MOIS[int(m.group(1)) - 1]} {m.group(2)}",
-                      "edite": f"{ts[4:6]}/{ts[2:4]}/20{ts[0:2]} à {ts[6:8]}h{ts[8:10]}"}
-    if imgs:
-        _, m, e = max(imgs, key=lambda x: x[0])
-        res["img"] = {"nom": e["name"], "chemin": e["path_display"], "date": _date_fr(m.group(1))}
+            imgs.setdefault(m.group(1) or "", []).append(((m.group(2), e.get("server_modified", "")), m, e))
+    sources = set(pdfs) | set(imgs)
+    if len(sources) > 1:
+        sources.discard("")      # rapports par source : un ancien rapport sans source n'est plus le bon
+    res = {}
+    for src in sources:
+        r = {"pdf": None, "img": None, "_cle": ""}
+        if pdfs.get(src):
+            cle, m, e = max(pdfs[src], key=lambda x: x[0])
+            ts = m.group(4)   # aammjjhhmmss
+            r["pdf"] = {"nom": e["name"], "chemin": e["path_display"],
+                        "periode": f"{MOIS[int(m.group(2)) - 1]} {m.group(3)}",
+                        "edite": f"{ts[4:6]}/{ts[2:4]}/20{ts[0:2]} à {ts[6:8]}h{ts[8:10]}"}
+            r["_cle"] = cle[0] + cle[1]
+        if imgs.get(src):
+            _, m, e = max(imgs[src], key=lambda x: x[0])
+            r["img"] = {"nom": e["name"], "chemin": e["path_display"], "date": _date_fr(m.group(2))}
+        res[src] = r
+    res = dict(sorted(res.items(), key=lambda x: x[1]["_cle"], reverse=True))
     _cache_fichiers[num] = (time.time(), res)
     return res
 
@@ -257,9 +270,9 @@ class H(BaseHTTPRequestHandler):
             return self._envoyer(200, page("accueil.html").encode(), "text/html; charset=utf-8")
         if chemin == "/api/fexvet":
             return self._api_fexvet((q.get("num") or [""])[0])
-        m = re.match(r"^/fichier/(\d+)/(pdf|synoptique)$", chemin)
+        m = re.match(r"^/fichier/(\d+)/(pdf|synoptique)(?:/([A-Za-z]+))?$", chemin)
         if m:
-            return self._fichier(m.group(1), m.group(2), (q.get("dl") or [""])[0] == "1")
+            return self._fichier(m.group(1), m.group(2), (q.get("dl") or [""])[0] == "1", m.group(3) or "")
         self._envoyer(404, "Page introuvable.".encode())
 
     def _auth(self):
@@ -287,19 +300,25 @@ class H(BaseHTTPRequestHandler):
             print("Dropbox :", e, flush=True)
             return self._json(502, {"ok": False, "error": "Dropbox est momentanément inaccessible : réessayez dans un instant."})
         sortie = {"ok": True, "eleveur": {k: o.get(k, "") for k in ("num", "nom", "adresse", "commune", "tel", "mail")},
-                  "dossier": f is not None, "pdf": None, "img": None}
-        if f and f["pdf"]:
-            sortie["pdf"] = {"periode": f["pdf"]["periode"], "edite": f["pdf"]["edite"], "url": f"/fichier/{num}/pdf"}
-        if f and f["img"]:
-            sortie["img"] = {"date": f["img"]["date"], "url": f"/fichier/{num}/synoptique"}
+                  "dossier": f is not None, "pdf": None, "img": None, "rapports": []}
+        for src, r in (f or {}).items():
+            suffixe = f"/{src}" if src else ""
+            sortie["rapports"].append({
+                "source": src,
+                "pdf": r["pdf"] and {"periode": r["pdf"]["periode"], "edite": r["pdf"]["edite"],
+                                     "url": f"/fichier/{num}/pdf{suffixe}"},
+                "img": r["img"] and {"date": r["img"]["date"], "url": f"/fichier/{num}/synoptique{suffixe}"}})
+        if sortie["rapports"]:            # rapport le plus récent (compatibilité)
+            sortie["pdf"], sortie["img"] = sortie["rapports"][0]["pdf"], sortie["rapports"][0]["img"]
         self._json(200, sortie)
 
-    def _fichier(self, num, genre, telecharger):
+    def _fichier(self, num, genre, telecharger, source=""):
         try:
             if not eleveur(num):
                 return self._envoyer(404, "Cheptel inconnu.".encode())
             f = fichiers(num)
-            info = f and f["pdf" if genre == "pdf" else "img"]
+            r = f and (f.get(source) if source else next(iter(f.values()), None))
+            info = r and r["pdf" if genre == "pdf" else "img"]
             if not info:
                 return self._envoyer(404, "Fichier introuvable.".encode())
             octets = dbx.telecharger(info["chemin"])

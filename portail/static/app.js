@@ -80,14 +80,20 @@
       if (!r.ok || !j.ok) { out.append(msg('err', j.error || 'Recherche impossible : réessayez.')); return; }
       history.replaceState(null, '', '#fexvet=' + j.eleveur.num);
       const res = el('div', { class: 'res' }, carteEleveur(j.eleveur));
-      if (!j.pdf && !j.img) {
+      const rapports = (j.rapports || []).filter((r) => r.pdf || r.img);
+      if (!rapports.length) {
         res.append(msg('info', j.dossier
           ? 'Le dossier FExVet de cet élevage existe dans Dropbox, mais il ne contient ni rapport PDF ni vue synoptique reconnus.'
           : 'Aucun rapport FExVet dans Dropbox pour cet élevage (dossier FExVet/' + j.eleveur.num + ' introuvable).'));
       } else {
-        res.append(el('div', { class: 'files' },
-          carteFichier('Rapport FExVet', j.pdf, 'Télécharger', 'Ouvrir le rapport', false),
-          carteFichier('Vue synoptique', j.img, 'Télécharger', 'Voir en grand', true)));
+        // un bloc par source (Lely, iCownect…) quand l'élevage a un rapport par source
+        for (const r of rapports) {
+          const suffixe = r.source ? ' · ' + r.source : '';
+          if (r.source) res.append(el('h3', { class: 'source', text: 'Données ' + r.source }));
+          res.append(el('div', { class: 'files' },
+            carteFichier('Rapport FExVet' + suffixe, r.pdf, 'Télécharger', 'Ouvrir le rapport', false),
+            carteFichier('Vue synoptique' + suffixe, r.img, 'Télécharger', 'Voir en grand', true)));
+        }
       }
       out.append(res);
     } catch (e) {
