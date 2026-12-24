@@ -309,6 +309,8 @@ class H(BaseHTTPRequestHandler):
         chemin, q = u.path, parse_qs(u.query)
         if chemin == "/ping":
             return self._envoyer(200, b"portail-ok")
+        if chemin == "/version":          # lu par Deployer.command pour savoir si la mise à jour est en service
+            return self._envoyer(200, os.environ.get("VERSION", "").encode())
         if chemin.startswith("/static/"):
             nom = chemin[8:]
             if nom not in STATIC:

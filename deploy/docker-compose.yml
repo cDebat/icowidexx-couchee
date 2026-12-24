@@ -5,7 +5,7 @@
 # Secrets (réservés à root, jamais sur GitHub) :
 #   /opt/apps/secrets/dropbox.env   accès Dropbox
 #   /opt/apps/secrets/portail.env   mot de passe commun de l'équipe (créé par portail/portail_setup.py)
-# Lancer :  cd deploy && docker compose up -d --build
+# Lancer :  bash deploy/maj-serveur.sh --forcer   (mise à jour automatique : --installer)
 #
 # Connexion unique : le portail (equipe.primholstein.eu) gère la page de connexion ; le middleware « sso »
 # demande à ce portail, avant chaque requête, si le visiteur est connecté (cookie valable sur *.primholstein.eu).
@@ -25,6 +25,8 @@ services:
       - DROPBOX_BASE=/Rurale/Primholstein.eu
       - COOKIE_DOMAIN=.primholstein.eu
       - PUBLIC_HOST=equipe.primholstein.eu
+      # commit en service, affiché par /version (renseigné par maj-serveur.sh)
+      - VERSION=${VERSION:-}
       # discussion FExVet-Consult (workflow n8n « FExVet-Consult Web »)
       - CONSULT_WEBHOOK_URL=https://n8n.srv2011161.hstgr.cloud/webhook/fexvet-consult-web
       - CONSULT_SECRET=${CONSULT_SECRET:-}
