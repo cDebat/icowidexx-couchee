@@ -42,6 +42,7 @@ h1{margin:0 0 6px;font-size:30px;line-height:1.2;color:var(--navy);letter-spacin
 .fex{--accent:var(--salmon);--accent-bg:var(--salmon-bg)}
 .idx{--accent:var(--teal);--accent-bg:var(--teal-bg)}
 .vac{--accent:var(--blue);--accent-bg:var(--blue-bg)}
+.bot{--accent:#6b4fa0;--accent-bg:#f0ebf8}
 .note{margin-top:28px;color:var(--muted);font-size:14.5px}
 
 footer{border-top:1px solid var(--line);background:var(--card);color:var(--muted);font-size:13.5px}
