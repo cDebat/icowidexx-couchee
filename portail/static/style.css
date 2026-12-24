@@ -43,6 +43,13 @@ h1{margin:0 0 6px;font-size:30px;line-height:1.2;color:var(--navy);letter-spacin
 .idx{--accent:var(--teal);--accent-bg:var(--teal-bg)}
 .vac{--accent:var(--blue);--accent-bg:var(--blue-bg)}
 .bot{--accent:#6b4fa0;--accent-bg:#f0ebf8}
+.lait{--accent:#8a6410;--accent-bg:#f8f0dc}
+/* outil annoncé, pas encore ouvert : tuile sans action */
+.card.attente-tuile{background:#f8fafc;border-style:dashed;border-color:#c3cfdd;box-shadow:none;cursor:default}
+.card.attente-tuile::before{display:none}
+.card.attente-tuile:hover{transform:none;border-color:#c3cfdd;box-shadow:none}
+.card.attente-tuile h2{color:var(--muted)}
+.bientot{margin-top:auto;align-self:flex-start;font-size:14px;font-weight:600;color:var(--accent);background:var(--accent-bg);border-radius:99px;padding:5px 12px}
 .note{margin-top:28px;color:var(--muted);font-size:14.5px}
 
 footer{border-top:1px solid var(--line);background:var(--card);color:var(--muted);font-size:13.5px}

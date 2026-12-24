@@ -71,4 +71,5 @@ Colonnes du listing : A n° d'atelier (EDE), B Établissement, C Commune de l'at
   - Garde-fous de coût pour toute l'équipe : 5 questions simultanées, 80 par heure (`CONSULT_SIMULTANES`, `CONSULT_PAR_HEURE`).
   - Clé `CONSULT_SECRET` : dans `deploy/.env` sur le serveur (hors GitHub), créée par `Activer_Consult.command` (qui la copie dans le presse-papiers sans l'afficher) et collée dans l'identifiant n8n « FExVet Web ». Sans elle, la page affiche « pas encore activée ».
   - Le bot Telegram reste à part : accès par sa liste blanche dans n8n.
+- « Rapport bactériologie du lait » (iMilk_Analysis, 24/12/2026) : tuile d'annonce « Bientôt disponible », sans lien (`.attente-tuile`). À l'ouverture de l'outil : remplacer le `<div>` par un lien `<a class="card lait" href=…>` avec « Ouvrir », et protéger l'appli par `sso`.
 - Ajouter un service = une tuile dans `portail/pages/accueil.html` (+ une appli derrière `sso` si besoin).
