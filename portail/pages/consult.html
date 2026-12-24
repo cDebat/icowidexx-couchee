@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>FExVet-Consult · Vétérinaires de l'Arguenon</title>
+<link rel="icon" href="/static/logo_clinique.png">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/consult.css">
+</head>
+<body class="consult" data-actif="__ACTIF__">
+<header class="top">
+  <div class="top-in">
+    <a class="retour" href="/" aria-label="Retour aux services">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4"/></svg><span>Services</span>
+    </a>
+    <div class="titre"><h1>FExVet-Consult</h1><p>Assistant documentaire vétérinaire</p></div>
+    <button class="btn sec" id="nouveau" type="button">Nouveau cas</button>
+  </div>
+</header>
+
+<main>
+  <section id="accueil">
+    <h2>Quelle est votre question ?</h2>
+    <p>Cas clinique ou résultat de laboratoire : la réponse s'appuie sur la base documentaire de la clinique et cite ses sources.</p>
+    <div class="exemples" id="exemples">
+      <button type="button">Veau de 8 jours, diarrhée liquide jaune, 39,8 °C, déshydratation 8 %. Diagnostic différentiel ?</button>
+      <button type="button">Strep. uberis isolé sur 6 vaches en bactériologie. Quelle conduite à tenir ?</button>
+      <button type="button">Quels sont les signes d'une hypocalcémie subclinique et comment la confirmer ?</button>
+    </div>
+  </section>
+  <div class="msg info" id="inactif" hidden>La discussion en ligne n'est pas encore activée. En attendant, utilisez le bot <a href="https://t.me/FExVet_Consult_bot" target="_blank" rel="noopener">FExVet-Consult sur Telegram</a>.</div>
+  <div id="fil" aria-live="polite"></div>
+</main>
+
+<form id="saisie" autocomplete="off">
+  <div class="saisie-in">
+    <label class="sr" for="q">Votre question</label>
+    <textarea id="q" rows="1" maxlength="4000" placeholder="Écrivez votre question…"></textarea>
+    <button class="btn" id="envoyer" type="submit">Envoyer</button>
+  </div>
+  <p class="rappel">Pas de nom d'éleveur ni de numéro de cheptel. Doses et délais d'attente à vérifier dans la source ou le RCP. <a href="https://t.me/FExVet_Consult_bot" target="_blank" rel="noopener">Aussi sur Telegram</a></p>
+</form>
+<script src="/static/consult.js"></script>
+</body>
+</html>

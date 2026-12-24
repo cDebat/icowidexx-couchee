@@ -6,15 +6,19 @@
 - /auth : point de contrôle appelé par Traefik (forwardAuth) devant chaque appli protégée ;
 - / : page d'accueil avec un bouton par service ;
 - /api/fexvet?num=<n° cheptel> : coordonnées de l'éleveur (listing Dropbox) + derniers fichiers FExVet ;
+- /consult : discussion avec FExVet-Consult ; /api/consult (POST) pose la question au workflow n8n,
+  /api/consult/<job> (GET) dit si la réponse est prête ;
 - /fichier/<n° cheptel>/<pdf|synoptique>[/<source>] : ouvre ou télécharge ces fichiers (lus dans Dropbox) ;
   <source> (Lely, iCownect, Innoval, EDEL) pour un élevage dont chaque source a son rapport.
 
 Configuration (variables d'environnement, jamais dans le code) :
   PORTAIL_PASSWORD_HASH, PORTAIL_SECRET      secrets (créés par portail_setup.py)
   DROPBOX_APP_KEY / _APP_SECRET / _REFRESH_TOKEN, DROPBOX_BASE (= /Rurale/Primholstein.eu)
+  CONSULT_WEBHOOK_URL, CONSULT_SECRET        workflow n8n « FExVet-Consult Web » (vide = discussion non activée)
   COOKIE_DOMAIN (.primholstein.eu), PUBLIC_HOST (equipe.primholstein.eu), COOKIE_SECURE (1), SESSION_DAYS (14)
 """
-import hashlib, hmac, json, os, re, sys, tempfile, threading, time
+import hashlib, hmac, json, os, re, secrets, sys, tempfile, threading, time
+import urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
@@ -35,7 +39,8 @@ PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")
 SITE_DOMAIN = COOKIE_DOMAIN.lstrip(".")
 
 STATIC = {"logo_clinique.png": "image/png", "logo_fexvet.png": "image/png",
-          "style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8"}
+          "style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
+          "consult.css": "text/css; charset=utf-8", "consult.js": "application/javascript; charset=utf-8"}
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
         "novembre", "décembre"]
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -193,6 +198,62 @@ def fichiers(num):
     return res
 
 
+# ---------- FExVet-Consult (discussion, relais vers n8n) ----------
+CONSULT_URL = os.environ.get("CONSULT_WEBHOOK_URL", "").strip()
+CONSULT_SECRET = os.environ.get("CONSULT_SECRET", "").strip()
+CONSULT_ATTENTE = int(os.environ.get("CONSULT_TIMEOUT", "180"))
+CONSULT_SIMULTANES, CONSULT_PAR_HEURE = 5, 80      # garde-fous de coût, pour toute l'équipe
+_jobs, _jobs_verrou, _consult_heures = {}, threading.Lock(), []
+
+def consult_actif():
+    return bool(CONSULT_URL and CONSULT_SECRET)
+
+def consult_lancer(session, question):
+    """Démarre la question en arrière-plan (une réponse peut dépasser la minute). Renvoie (job, erreur)."""
+    now = time.time()
+    with _jobs_verrou:
+        for k in [k for k, j in _jobs.items() if now - j["t"] > 1800]:
+            del _jobs[k]
+        _consult_heures[:] = [t for t in _consult_heures if now - t < 3600]
+        if sum(1 for j in _jobs.values() if not j["fini"]) >= CONSULT_SIMULTANES:
+            return None, "Plusieurs questions sont déjà en cours : réessayez dans une minute."
+        if len(_consult_heures) >= CONSULT_PAR_HEURE:
+            return None, "Beaucoup de questions ont été posées cette heure-ci : réessayez un peu plus tard."
+        _consult_heures.append(now)
+        job = secrets.token_hex(16)
+        _jobs[job] = {"t": now, "fini": False, "reponse": "", "erreur": ""}
+    threading.Thread(target=_consult_travail, args=(job, session, question), daemon=True).start()
+    return job, ""
+
+def _consult_travail(job, session, question):
+    reponse, erreur = "", ""
+    try:
+        req = urllib.request.Request(
+            CONSULT_URL, data=json.dumps({"session": session, "question": question}).encode(), method="POST",
+            headers={"Content-Type": "application/json", "X-FExVet-Secret": CONSULT_SECRET,
+                     "User-Agent": "Portail-Arguenon"})
+        with urllib.request.urlopen(req, timeout=CONSULT_ATTENTE) as r:
+            j = json.loads(r.read().decode("utf-8", "replace") or "{}")
+        if isinstance(j, list):
+            j = j[0] if j else {}
+        reponse = str(j.get("reponse") or "").strip()
+        if not reponse:
+            erreur = "L'assistant n'a pas renvoyé de réponse : reformulez ou réessayez."
+    except urllib.error.HTTPError as e:
+        print("Consult : n8n répond", e.code, flush=True)     # jamais la question ni le secret dans les journaux
+        erreur = ("L'assistant est mal configuré (accès refusé par n8n) : prévenez Cédric." if e.code in (401, 403) else
+                  "L'assistant n'est pas publié dans n8n : prévenez Cédric." if e.code == 404 else
+                  "L'assistant a rencontré une erreur : réessayez dans un instant.")
+    except TimeoutError:
+        erreur = "La réponse prend trop de temps : réessayez avec une question plus précise."
+    except Exception as e:  # noqa: BLE001
+        print("Consult :", type(e).__name__, flush=True)
+        erreur = "L'assistant est injoignable pour le moment : réessayez dans un instant."
+    with _jobs_verrou:
+        if job in _jobs:
+            _jobs[job].update(fini=True, reponse=reponse, erreur=erreur)
+
+
 # ---------- serveur HTTP ----------
 PAGES = {}
 def page(nom):
@@ -268,6 +329,12 @@ class H(BaseHTTPRequestHandler):
             return self._rediriger("/login?next=" + quote(self.path, safe=""))
         if chemin == "/":
             return self._envoyer(200, page("accueil.html").encode(), "text/html; charset=utf-8")
+        if chemin == "/consult":
+            h = page("consult.html").replace("__ACTIF__", "1" if consult_actif() else "0")
+            return self._envoyer(200, h.encode(), "text/html; charset=utf-8")
+        m = re.match(r"^/api/consult/([0-9a-f]{32})$", chemin)
+        if m:
+            return self._consult_etat(m.group(1))
         if chemin == "/api/fexvet":
             return self._api_fexvet((q.get("num") or [""])[0])
         m = re.match(r"^/fichier/(\d+)/(pdf|synoptique)(?:/([A-Za-z]+))?$", chemin)
@@ -330,11 +397,47 @@ class H(BaseHTTPRequestHandler):
         self._envoyer(200, octets, ctype, extra={"Content-Disposition": f'{mode}; filename="{info["nom"]}"'},
                       cache="private, max-age=60")
 
+    # -- FExVet-Consult
+    def _consult_etat(self, job):
+        with _jobs_verrou:
+            j = dict(_jobs.get(job) or {})
+        if not j:
+            return self._json(404, {"ok": False, "error": "Cette question n'est plus en mémoire : renvoyez-la."})
+        if j["erreur"]:
+            return self._json(502, {"ok": False, "error": j["erreur"]})
+        self._json(200, {"ok": True, "fini": j["fini"], "reponse": j["reponse"]})
+
+    def _consult_poser(self):
+        if not self._connecte():
+            return self._json(401, {"ok": False, "login": "/login", "error": "Session expirée : reconnectez-vous."})
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self._json(415, {"ok": False, "error": "Format non accepté."})
+        if not consult_actif():
+            return self._json(503, {"ok": False, "error": "La discussion en ligne n'est pas encore activée."})
+        try:
+            taille = int(self.headers.get("Content-Length", 0) or 0)
+            if not 0 < taille <= 40000:
+                raise ValueError
+            d = json.loads(self.rfile.read(taille).decode("utf-8"))
+            session, question = str(d["session"]), str(d["question"]).strip()
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"ok": False, "error": "Question illisible : réessayez."})
+        if not re.fullmatch(r"[0-9a-f]{32}", session) or not question:
+            return self._json(400, {"ok": False, "error": "Question vide ou illisible."})
+        if len(question) > 4000:
+            return self._json(400, {"ok": False, "error": "Question trop longue (4 000 caractères au maximum)."})
+        job, erreur = consult_lancer(session, question)
+        if erreur:
+            return self._json(429, {"ok": False, "error": erreur})
+        self._json(202, {"ok": True, "job": job})
+
     # -- POST
     def do_POST(self):
         u = urlsplit(self.path)
         if u.path == "/auth":
             return self._auth()
+        if u.path == "/api/consult":
+            return self._consult_poser()
         if u.path != "/login":
             return self._envoyer(404)
         ip = self._ip()

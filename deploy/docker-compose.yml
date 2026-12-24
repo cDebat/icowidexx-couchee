@@ -1,6 +1,7 @@
 # Déploiement sur le VPS Hostinger, derrière le Traefik déjà en place (celui de n8n).
 # Préparer deploy/.env (jamais sur GitHub) avec :
 #   TRAEFIK_NETWORK=<réseau docker partagé avec Traefik>
+#   CONSULT_SECRET=<clé partagée avec n8n>   (créée par Activer_Consult.command ; absente = discussion non activée)
 # Secrets (réservés à root, jamais sur GitHub) :
 #   /opt/apps/secrets/dropbox.env   accès Dropbox
 #   /opt/apps/secrets/portail.env   mot de passe commun de l'équipe (créé par portail/portail_setup.py)
@@ -24,6 +25,9 @@ services:
       - DROPBOX_BASE=/Rurale/Primholstein.eu
       - COOKIE_DOMAIN=.primholstein.eu
       - PUBLIC_HOST=equipe.primholstein.eu
+      # discussion FExVet-Consult (workflow n8n « FExVet-Consult Web »)
+      - CONSULT_WEBHOOK_URL=https://n8n.srv2011161.hstgr.cloud/webhook/fexvet-consult-web
+      - CONSULT_SECRET=${CONSULT_SECRET:-}
     networks:
       - web
     labels:
