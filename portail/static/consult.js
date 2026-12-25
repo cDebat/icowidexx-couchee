@@ -6,7 +6,9 @@
   const fil = $('#fil'), zone = $('main'), q = $('#q'), envoyer = $('#envoyer'), accueil = $('#accueil');
   const CLE = 'fexvet-consult';
   const actif = document.body.dataset.actif === '1';
-  let etat = { session: '', echanges: [], job: '' }, tour = 0;   // tour : invalide une attente après « Nouveau cas »
+  /* echanges : [{ q: question, r: réponse, job: recherche en cours }] ; tour : invalide une attente abandonnée */
+  let etat = { session: '', echanges: [] }, tour = 0, enCours = null;
+  const blocs = new WeakMap();                       // échange → son bloc dans la page
 
   function el(tag, cls, txt) {
     const e = document.createElement(tag);
@@ -22,7 +24,7 @@
   function relire() {
     try {
       const j = JSON.parse(sessionStorage.getItem(CLE));
-      if (j && j.session && Array.isArray(j.echanges)) etat = j;
+      if (j && j.session && Array.isArray(j.echanges)) etat = { session: j.session, echanges: j.echanges };
     } catch (e) { /* rien de gardé */ }
     if (!etat.session) etat.session = nouvelleSession();
   }
@@ -78,29 +80,45 @@
 
   /* ---- affichage ---- */
   const enBas = () => { zone.scrollTop = zone.scrollHeight; };
-  function montrerQuestion(txt) { const e = el('div', 'q', txt); fil.append(e); return e; }
-  function montrerReponse(txt) {
+  function montrerQuestion(x) {
+    const bloc = el('section', 'ech'), l = el('div', 'lq'), b = el('button', 'suppr'); b.type = 'button';
+    b.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    b.addEventListener('click', () => supprimer(x));
+    l.append(el('div', 'q', x.q), b); bloc.append(l); fil.append(bloc); blocs.set(x, bloc); nommerCroix(x);
+  }
+  function nommerCroix(x) {
+    const b = blocs.get(x).querySelector('.suppr'), t = enCours === x ? 'Annuler cette recherche' : 'Supprimer cette recherche';
+    b.title = t; b.setAttribute('aria-label', t);
+  }
+  /* Croix : retire la question et sa réponse ; si la recherche est en cours, on cesse de l'attendre. */
+  function supprimer(x) {
+    if (enCours === x) { tour++; enCours = null; occuper(false); }
+    blocs.get(x).remove();
+    etat.echanges = etat.echanges.filter((y) => y !== x);
+    if (!etat.echanges.length) { etat.session = nouvelleSession(); accueil.hidden = false; zone.scrollTop = 0; }   // plus rien : l'assistant oublie aussi
+    garder();
+    if (!matchMedia('(pointer:coarse)').matches) q.focus();
+  }
+  function montrerReponse(x) {
+    const txt = x.r;
     const r = el('article', 'r'); r.append(markdown(txt));
     const pied = el('div', 'pied'), c = el('button', 'lien', 'Copier la réponse'); c.type = 'button';
     c.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(txt); c.textContent = 'Copié'; } catch (e) { c.textContent = 'Copie impossible'; }
       setTimeout(() => { c.textContent = 'Copier la réponse'; }, 1800);
     });
-    pied.append(c); r.append(pied); fil.append(r); return r;
+    pied.append(c); r.append(pied); blocs.get(x).append(r);
   }
-  function montrerErreur(txt, question) {
+  function montrerErreur(x, txt) {
     const e = el('div', 'msg err', txt); e.setAttribute('role', 'alert');
-    if (question) {
-      const b = el('button', 'lien', 'Renvoyer la question'); b.type = 'button';
-      b.addEventListener('click', () => { e.remove(); poser(question, true); });
-      e.append(b);
-    }
-    fil.append(e); enBas();
+    const b = el('button', 'lien', 'Renvoyer la question'); b.type = 'button';
+    b.addEventListener('click', () => { if (enCours) return; e.remove(); suivre(x, true); });
+    e.append(b); blocs.get(x).append(e); e.scrollIntoView({ block: 'nearest' });
   }
-  function attente() {
+  function attente(x) {
     const a = el('div', 'attente'), s = el('span', 'spin'); s.setAttribute('aria-hidden', 'true');
     const t = el('span', '', 'Recherche dans la base documentaire…');
-    a.append(s, t); fil.append(a); enBas();
+    a.append(s, t); blocs.get(x).append(a); a.scrollIntoView({ block: 'nearest' });
     const m = setTimeout(() => { t.textContent = 'Toujours en cours : une réponse détaillée peut prendre une minute.'; }, 25000);
     return () => { clearTimeout(m); a.remove(); };
   }
@@ -128,36 +146,34 @@
       }
     }
   }
-  async function suivre(question, lancer) {
+  async function suivre(x, lancer) {
     const monTour = ++tour;
-    occuper(true);
-    const finir = attente();
+    enCours = x; occuper(true); nommerCroix(x);
+    const finir = attente(x);
     try {
       if (lancer) {
         const j = await appel('/api/consult', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session: etat.session, question }) });
+          body: JSON.stringify({ session: etat.session, question: x.q }) });
         if (monTour !== tour) return;
-        etat.job = j.job; garder();
+        x.job = j.job; garder();
       }
-      const rep = await attendre(etat.job, monTour);
+      const rep = await attendre(x.job, monTour);
       if (monTour !== tour) return;
       finir();
-      etat.job = ''; etat.echanges[etat.echanges.length - 1].r = rep; garder();
-      const quest = fil.querySelectorAll('.q'); montrerReponse(rep);
-      const der = quest[quest.length - 1]; if (der) der.scrollIntoView({ block: 'start' });
+      x.job = ''; x.r = rep; garder();
+      montrerReponse(x); blocs.get(x).scrollIntoView({ block: 'start' });
     } catch (e) {
       if (monTour !== tour || e.message === 'session') return;
-      finir(); etat.job = ''; garder();
-      montrerErreur(e.clair ? e.message : 'Connexion interrompue : vérifiez votre réseau.', question);
+      finir(); x.job = ''; garder();
+      montrerErreur(x, e.clair ? e.message : 'Connexion interrompue : vérifiez votre réseau.');
     } finally {
       finir();
-      if (monTour === tour) occuper(false);
+      if (monTour === tour) { enCours = null; occuper(false); nommerCroix(x); }
     }
   }
-  function poser(question, deja) {
-    accueil.hidden = true;
-    if (!deja) { etat.echanges.push({ q: question }); garder(); montrerQuestion(question); }
-    suivre(question, true);
+  function poser(question) {
+    const x = { q: question };
+    accueil.hidden = true; etat.echanges.push(x); garder(); montrerQuestion(x); suivre(x, true);
   }
 
   function ajuster() { q.style.height = 'auto'; q.style.height = Math.min(q.scrollHeight + 3, 180) + 'px'; }
@@ -178,7 +194,7 @@
     q.value = b.textContent; ajuster(); q.focus();
   });
   $('#nouveau').addEventListener('click', () => {
-    tour++; etat = { session: nouvelleSession(), echanges: [], job: '' }; garder();
+    tour++; enCours = null; etat = { session: nouvelleSession(), echanges: [] }; garder();
     fil.replaceChildren(); accueil.hidden = false; occuper(false); zone.scrollTop = 0; q.focus();
   });
 
@@ -187,9 +203,12 @@
   if (!actif) { $('#inactif').hidden = false; accueil.hidden = true; q.disabled = true; $('#nouveau').disabled = true; occuper(true); return; }
   if (etat.echanges.length) {
     accueil.hidden = true;
-    for (const x of etat.echanges) { montrerQuestion(x.q); if (x.r) montrerReponse(x.r); }
-    const der = etat.echanges[etat.echanges.length - 1];
-    if (!der.r) { if (etat.job) suivre(der.q, false); else montrerErreur('Cette question est restée sans réponse.', der.q); }
+    for (const x of etat.echanges) {
+      montrerQuestion(x);
+      if (x.r) montrerReponse(x);
+      else if (x.job && !enCours) suivre(x, false);
+      else montrerErreur(x, 'Cette question est restée sans réponse.');
+    }
     enBas();
   }
   garder();
