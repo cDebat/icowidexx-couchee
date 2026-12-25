@@ -6,8 +6,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>FExVet-Consult · Vétérinaires de l'Arguenon</title>
 <link rel="icon" href="/static/logo_clinique.png">
-<link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/consult.css">
+<link rel="stylesheet" href="/static/style.css?v=__V__">
+<link rel="stylesheet" href="/static/consult.css?v=__V__">
 </head>
 <body class="consult" data-actif="__ACTIF__">
 <header class="top">
@@ -22,10 +22,19 @@
   <section id="accueil">
     <h2>Quelle est votre question ?</h2>
     <p>Cas clinique ou résultat de laboratoire : la réponse s'appuie sur la base documentaire de la clinique et cite ses sources.</p>
+    <div id="recentes" hidden>
+      <h3>Vos recherches</h3>
+      <p class="aide">Cliquez pour revoir la réponse enregistrée, sans nouvelle recherche.</p>
+      <ul id="histo"></ul>
+      <button class="lien" id="plus" type="button" hidden></button>
+    </div>
+    <div id="modeles">
+    <h3>Exemples de questions</h3>
     <div class="exemples" id="exemples">
       <button type="button">Veau de 8 jours, diarrhée liquide jaune, 39,8 °C, déshydratation 8 %. Diagnostic différentiel ?</button>
       <button type="button">Strep. uberis isolé sur 6 vaches en bactériologie. Quelle conduite à tenir ?</button>
       <button type="button">Quels sont les signes d'une hypocalcémie subclinique et comment la confirmer ?</button>
+    </div>
     </div>
   </section>
   <div class="msg info" id="inactif" hidden>La discussion en ligne n'est pas encore activée. En attendant, utilisez le bot <a href="https://t.me/FExVet_Consult_bot" target="_blank" rel="noopener">FExVet-Consult sur Telegram</a>.</div>
@@ -38,8 +47,8 @@
     <textarea id="q" rows="1" maxlength="4000" placeholder="Écrivez votre question…"></textarea>
     <button class="btn" id="envoyer" type="submit">Envoyer</button>
   </div>
-  <p class="rappel">Pas de nom d'éleveur ni de numéro de cheptel. Doses et délais d'attente à vérifier dans la source ou le RCP. <a href="https://t.me/FExVet_Consult_bot" target="_blank" rel="noopener">Aussi sur Telegram</a></p>
+  <p class="rappel">Pas de nom d'éleveur ni de numéro de cheptel : les recherches restent visibles sur cet appareil. Doses et délais d'attente à vérifier dans la source ou le RCP. <a href="https://t.me/FExVet_Consult_bot" target="_blank" rel="noopener">Aussi sur Telegram</a></p>
 </form>
-<script src="/static/consult.js"></script>
+<script src="/static/consult.js?v=__V__"></script>
 </body>
 </html>

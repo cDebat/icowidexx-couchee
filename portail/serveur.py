@@ -336,6 +336,7 @@ class H(BaseHTTPRequestHandler):
             return self._envoyer(200, page("accueil.html").encode(), "text/html; charset=utf-8")
         if chemin == "/consult":
             h = page("consult.html").replace("__ACTIF__", "1" if consult_actif() else "0")
+            h = h.replace("__V__", _attr(os.environ.get("VERSION", "")))   # nouvelle version = fichiers rechargés aussitôt
             return self._envoyer(200, h.encode(), "text/html; charset=utf-8")
         m = re.match(r"^/api/consult/([0-9a-f]{32})$", chemin)
         if m:
