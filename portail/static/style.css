@@ -41,6 +41,7 @@ h1{margin:0 0 6px;font-size:30px;line-height:1.2;color:var(--navy);letter-spacin
 .card:hover .go svg{transform:translateX(3px)}
 .fex{--accent:var(--salmon);--accent-bg:var(--salmon-bg)}
 .idx{--accent:var(--teal);--accent-bg:var(--teal-bg)}
+.per{--accent:#3f7a2e;--accent-bg:#e9f4e4}
 .vac{--accent:var(--blue);--accent-bg:var(--blue-bg)}
 .bot{--accent:#6b4fa0;--accent-bg:#f0ebf8}
 .lait{--accent:#8a6410;--accent-bg:#f8f0dc}

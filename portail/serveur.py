@@ -43,8 +43,11 @@ STATIC = {"logo_clinique.png": "image/png", "logo_fexvet.png": "image/png",
           "consult.css": "text/css; charset=utf-8", "consult.js": "application/javascript; charset=utf-8"}
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
         "novembre", "décembre"]
+# form-action s'applique aussi à la redirection qui suit la connexion : sans les sous-domaines du site,
+# le navigateur bloque le passage du portail à l'appli demandée (idexx, vaccin, perfusion…).
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-       "frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+       "frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+       + (f" https://{SITE_DOMAIN} https://*.{SITE_DOMAIN}" if SITE_DOMAIN else ""))
 
 
 # ---------- mot de passe et session ----------

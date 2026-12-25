@@ -73,4 +73,6 @@ Colonnes du listing : A n° d'atelier (EDE), B Établissement, C Commune de l'at
   - Clé `CONSULT_SECRET` : dans `deploy/.env` sur le serveur (hors GitHub), créée par `Activer_Consult.command` (qui la copie dans le presse-papiers sans l'afficher) et collée dans l'identifiant n8n « FExVet Web ». Sans elle, la page affiche « pas encore activée ».
   - Le bot Telegram reste à part : accès par sa liste blanche dans n8n.
 - « Rapport bactériologie du lait » (iMilk_Analysis, 24/12/2026) : tuile d'annonce « Bientôt disponible », sans lien (`.attente-tuile`). À l'ouverture de l'outil : remplacer le `<div>` par un lien `<a class="card lait" href=…>` avec « Ouvrir », et protéger l'appli par `sso`.
+- « Perfusion veau » (24/12/2026, projet `../iCalf_Perf`, dépôt et déploiement séparés) : la tuile ouvre `https://perfusion.primholstein.eu/`, appli protégée par `sso`.
+- Connexion demandée depuis une appli (`/login?next=https://…`) : la CSP du portail doit autoriser les sous-domaines du site dans `form-action`, sinon Chrome bloque la redirection après le mot de passe et la page de connexion reste affichée sans message (corrigé le 24/12/2026).
 - Ajouter un service = une tuile dans `portail/pages/accueil.html` (+ une appli derrière `sso` si besoin).
