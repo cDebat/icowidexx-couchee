@@ -17,10 +17,14 @@ button{font:inherit;cursor:pointer}
 input,select,textarea{font:inherit;color:inherit}
 
 /* ---------- application ---------- */
-.topbar{background:var(--navy);color:#fff;padding:14px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.logos{display:flex;gap:8px;align-items:center}
-.logos img{height:40px;width:40px;object-fit:contain}
-.logos img#lgR{background:#fff;border-radius:8px;padding:2px}
+/* Bandeau commun à toutes les pages de l'équipe (portail, consult, Idexx, vaccination, perfusion) : mêmes mesures partout.
+   Logo de la clinique puis logo Fovéa Expert, en haut à gauche ; un clic sur le logo de la clinique ramène à l'accueil du portail. */
+.topbar{background:var(--navy);color:#fff;min-height:72px;padding:6px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logos-eq{display:flex;align-items:center;gap:8px;flex:none}
+.logos-eq a{display:block;border-radius:11px;transition:box-shadow .15s}
+.logos-eq a:hover,.logos-eq a:focus-visible{outline:none;box-shadow:0 0 0 3px #3fb2e6}
+.logos-eq img{display:block;box-sizing:border-box;width:46px;height:46px;object-fit:contain;background:#fff;border-radius:11px;padding:2px}
+.logos-eq a img{padding:5px}
 .topbar h1{font-size:19px;font-weight:650;letter-spacing:.2px}
 .topbar .sub{opacity:.75;font-size:13px}
 .topbar .sp{flex:1}
@@ -32,7 +36,8 @@ input,select,textarea{font:inherit;color:inherit}
 .btn.ghost:hover{background:rgba(255,255,255,.12)}
 .btn.small{padding:4px 10px;font-size:13px}
 .wrap{max-width:1220px;margin:0 auto;padding:18px 16px 60px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px}
-@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}.topbar{padding:13px 20px;align-content:flex-start}}
+@media(max-width:640px){.topbar{padding:12px 14px;gap:10px}.topbar .sub,.topbar .sp{display:none}.topbar h1{flex:1 1 60%}table.pt{display:block;overflow-x:auto}.logos-eq{gap:6px}.logos-eq img{width:38px;height:38px}.logos-eq a img{padding:4px}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px}
 .card h2{font-size:16px;color:var(--navy);margin-bottom:10px;display:flex;align-items:center;gap:10px}
 .step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:600}
@@ -194,7 +199,7 @@ dialog#dlgRap::backdrop{background:rgba(15,30,50,.45)}
 <!-- ================= VUE SAISIE ================= -->
 <div id="app">
   <div class="topbar">
-    <span class="logos"><img id="lgR" alt=""><img id="lgF" alt="Fovéa Expert"></span>
+    <div class="logos-eq"><a id="accueil" href="https://equipe.primholstein.eu/" title="Accueil de l'équipe" aria-label="Retour à l'accueil de l'équipe"><img id="lgR" alt="Vétérinaires de l'Arguenon"></a><img id="lgF" alt="Fovéa Expert"></div>
     <h1>Bilan vache couchée</h1><span class="sub">compte rendu IDEXX &rarr; rapport éleveur</span>
     <span class="sp"></span>
     <button class="btn ghost small" id="btnRapports" type="button" title="Retrouver les rapports déjà enregistrés dans Dropbox">Rapports enregistrés</button>
@@ -877,6 +882,10 @@ async function quitApp(){
 /* ---------- câblage ---------- */
 function init(){
   $('#lgF').src=LOGO_FOVEA; $('#lgR').src=LOGO_RONDS;
+  $('#accueil').onclick=e=>{   // bilan commencé : demander avant de quitter la page
+    const commence=['#fNum','#fName','#animal','#ctx'].some(s=>$(s).value.trim())||!$('#preview').hidden||$$('tr[data-k] input').some(i=>i.value.trim());
+    if(commence&&!confirm("Quitter ce bilan pour revenir à l'accueil ?\n\nCe qui n'a pas été enregistré sera perdu.")) e.preventDefault();
+  };
   buildTables(); syncParams();
   $('#date').value=new Date().toISOString().slice(0,10);
   const S={sClinic:'clinic',sVet:'vet',sAddr:'addr',sTel:'tel'};
